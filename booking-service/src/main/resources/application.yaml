@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: booking-service
+  datasource:
+    url: jdbc:mysql://localhost/booking_db?createDatabaseIfNotExist=true
+    username: YOUR_USERNAME
+    password: YOUR_PASSWORD
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+movie:
+  service:
+    url: http://localhost:8082
+
+seat:
+  service:
+    url: http://localhost:8083
+
+payment:
+  service:
+    url: http://localhost:8085
+
+server:
+  port: 8084
+
+booking:
+  pending-timeout-minutes: 5
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
