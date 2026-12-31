@@ -1,0 +1,155 @@
+# Overlay for docker-compose.yml. Host access is restricted to loopback.
+x-java: &java
+  JAVA_TOOL_OPTIONS: "-Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -Duser.timezone=Asia/Kolkata"
+  SPRING_JPA_SHOW_SQL: "false"
+
+x-db: &db
+  <<: *java
+  SPRING_DATASOURCE_USERNAME: root
+  SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-root}
+
+x-ready: &ready
+  condition: service_healthy
+
+# Refresh the gateway's cached DNS entries when Compose replaces a backend.
+x-route: &route
+  condition: service_healthy
+  restart: true
+
+x-app: &app
+  restart: on-failure:3
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/$$SERVER_PORT'"]
+    interval: 5s
+    timeout: 4s
+    start_period: 60s
+    retries: 18
+
+services:
+  redis:
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  kafka:
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:29092", "--list"]
+      interval: 30s
+      timeout: 20s
+      start_period: 45s
+      start_interval: 5s
+      retries: 5
+
+  user-service:
+    <<: *app
+    build: {context: ./user-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *db
+      SERVER_PORT: 8081
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env}
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/user_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      mysql: *ready
+      kafka: *ready
+
+  movie-service:
+    <<: *app
+    build: {context: ./movie-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *db
+      SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/movie_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true
+      SPRING_DATA_REDIS_HOST: redis
+    depends_on:
+      mysql: *ready
+      redis: *ready
+
+  seat-service:
+    <<: *app
+    build: {context: ./seat-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *db
+      SERVER_PORT: 8083
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/seat_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true
+      SPRING_DATA_REDIS_HOST: redis
+    depends_on:
+      mysql: *ready
+      redis: *ready
+
+  booking-service:
+    <<: *app
+    build: {context: ./booking-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *db
+      SERVER_PORT: 8084
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/booking_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      MOVIE_SERVICE_URL: http://movie-service:8082
+      SEAT_SERVICE_URL: http://seat-service:8083
+      PAYMENT_SERVICE_URL: http://payment-service:8085
+    depends_on:
+      mysql: *ready
+      kafka: *ready
+
+  payment-service:
+    <<: *app
+    build: {context: ./payment-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *db
+      SERVER_PORT: 8085
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/payment_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true
+      SPRING_PROFILES_ACTIVE: local
+      PAYMENT_MODE: ${PAYMENT_MODE:-MOCK}
+      PAYMENT_KEY_ID: ${PAYMENT_KEY_ID:-}
+      PAYMENT_KEY_SECRET: ${PAYMENT_KEY_SECRET:-}
+    depends_on:
+      mysql: *ready
+
+  notification-service:
+    <<: *app
+    build: {context: ./notification-service, dockerfile: ../Dockerfile}
+    environment:
+      <<: *java
+      SERVER_PORT: 8086
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    depends_on:
+      kafka: *ready
+
+  api-gateway:
+    <<: *app
+    build: {context: ./api-gateway, dockerfile: ../Dockerfile}
+    environment:
+      <<: *java
+      SERVER_PORT: 8080
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env}
+      USER_SERVICE_URL: http://user-service:8081
+      MOVIE_SERVICE_URL: http://movie-service:8082
+      SEAT_SERVICE_URL: http://seat-service:8083
+      BOOKING_SERVICE_URL: http://booking-service:8084
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      user-service: *route
+      movie-service: *route
+      seat-service: *route
+      booking-service: *route
+      payment-service: *ready
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_RAZORPAY_KEY_ID: ${PAYMENT_KEY_ID:-}
+    ports: ["127.0.0.1:5173:80"]
+    depends_on:
+      api-gateway: *ready
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
