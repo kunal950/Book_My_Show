@@ -4,6 +4,8 @@ A movie ticket booking app built with React and Spring Boot microservices. Brows
 
 **Try it locally** with Docker Desktop. The default setup uses mock payments and logs notifications. You can complete a booking without Gmail, Razorpay, or AI credentials.
 
+**Testing the deployed demo?** Use the [Razorpay test card](#razorpay-test-card) below. Checkout simulates payment, so no money moves. Never enter real card details.
+
 [Quick start](#quick-start) · [Booking walkthrough](#booking-walkthrough) · [Architecture](#architecture) · [Configuration](#configuration) · [API reference](#api-reference) · [Development and testing](#development-and-testing) · [Troubleshooting](#troubleshooting)
 
 ## Quick start
@@ -63,7 +65,7 @@ To stop the full stack, run `docker compose -f docker-compose.yml -f compose.loc
 1. Open **Login → New here? Create an account**. Enter a name, a valid email address, and a password of at least six characters. Registration signs you in.
 2. Choose a movie under **Now Showing**, pick a theatre and showtime, then click an available seat. You can select up to ten seats for a show.
 3. Look for the countdown beside **Book & Pay**. Click a pink seat again to release it.
-4. Choose **Book & Pay** to create a pending booking. In mock checkout, choose **Confirm mock payment** or **Pay later**. Mock payments do not charge money.
+4. Choose **Book & Pay** to create a pending booking. In mock checkout, choose **Confirm mock payment** or **Pay later**. If the Razorpay window opens, follow the [test card instructions](#razorpay-test-card).
 5. Open **My Bookings**. Each pending booking has its own **Pay within** timer, **Pay now** button, and **Cancel** action. Confirmed bookings display the theatre, showtime, seats, and total.
 
 ### Test two people choosing the same seat
@@ -174,10 +176,27 @@ The service uses `smtp.gmail.com` on port `587` with STARTTLS. **Mock payments c
 
 ### Razorpay test checkout
 
-1. Open the [Razorpay Dashboard](https://dashboard.razorpay.com/), select **Test Mode**, and generate a key pair under **Account & Settings → API Keys**.
-2. Set `PAYMENT_MODE=RAZORPAY` in the root `.env`. Fill `PAYMENT_KEY_ID` with the `rzp_test_` key ID and `PAYMENT_KEY_SECRET` with the matching secret.
-3. Run `.\local.cmd up` and create a **new booking**. Orders created in mock mode cannot be verified as Razorpay orders.
-4. Use the [Razorpay test checkout instructions](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/). To return to local simulation, set `PAYMENT_MODE=MOCK`, clear both keys, and rebuild.
+**Use Razorpay Test Mode only, including in production.** This project is a booking demo. A successful test payment can confirm a booking and trigger a real email, but it does not debit a bank account or settle funds.
+
+1. Open the [Razorpay Dashboard](https://dashboard.razorpay.com/), select **Test Mode**, and follow the [API key guide](https://razorpay.com/docs/payments/dashboard/account-settings/api-keys/) to generate a test key pair.
+2. Set `PAYMENT_MODE=RAZORPAY`, `PAYMENT_KEY_ID` to the ID beginning with `rzp_test_`, and `PAYMENT_KEY_SECRET` to its matching secret. Use the root `.env` locally and the hosting platform's environment and secret settings in production. Keep the secret on the backend. Do not configure live keys.
+3. Run `.\local.cmd up` locally or redeploy the payment service and frontend on the host. Create a **new booking** after changing modes. Existing mock orders cannot be verified as Razorpay orders.
+
+To use the built-in mock dialog locally, set `PAYMENT_MODE=MOCK`, clear both payment keys, and rebuild.
+
+### Razorpay test card
+
+Select **Book & Pay → Card** in Razorpay Test Mode. Use this [official Razorpay test Visa card](https://razorpay.com/docs/payments/payments/test-card-details/) with the example values below.
+
+| Field | Test value |
+| --- | --- |
+| Visa debit card number | `4100 2800 0000 1007` |
+| Cardholder name | `Test User` |
+| Expiry (MM/YY) | `12/30` or any future date |
+| CVV | `123` |
+| OTP on the simulated bank page | `123456` |
+
+Click **Pay**. On the simulated bank page, submit the test OTP or choose **Success** if prompted. Open **My Bookings** and check that the booking shows **CONFIRMED**. Use the example OTP only on the simulated bank page.
 
 ### Optional AI module
 
