@@ -36,6 +36,8 @@ public class Booking {
     private BookingStatus status;
 
     private String paymentOrderId;
+    private String paymentGatewayKeyId;
+    private String holdId;
     private String paymentId;
     private String failureReason;
 

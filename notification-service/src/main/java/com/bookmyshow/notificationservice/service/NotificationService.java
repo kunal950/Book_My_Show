@@ -1,122 +1,70 @@
 package com.bookmyshow.notificationservice.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.Map;
+import java.math.BigDecimal;
 
 @Service
-@Slf4j
 @RequiredArgsConstructor
 public class NotificationService {
 
     private final ObjectMapper objectMapper;
+    private final EmailService emailService;
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record Registration(String name, String email) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record Booking(Long bookingId, String userEmail, String movieTitle, String theatreName,
+                           String showTime, String seats, BigDecimal amount, String reason) {}
 
     @KafkaListener(topics = "user.registered")
-    public void consumeUserRegistered(
-            @Payload String payload){
+    public void consumeUserRegistered(String payload) {
+        Registration user = objectMapper.readValue(payload, Registration.class);
+        emailService.sendEmail(user.email(), "Welcome to BookMyShow!", """
+                Hi %s,
 
-        try{
-            Map<String, Object> event =
-                    objectMapper.readValue(payload, Map.class);
+                Your BookMyShow account is ready. You can now browse movies and book your seats.
 
-            String userId = String.valueOf(event.get("userId"));
-            String name =  (String) event.get("name");
-            String email = (String) event.get("email");
-
-            sendNotification(
-                    userId,
-                    "Welcome to BokkMyShow!",
-                    String.format("Welcome %s! Your account has been successfully registered. Email: %s",
-                            name, email));
-        }
-        catch (Exception e){
-            log.error("Error processing user registration event: {}", e.getMessage(), e);
-        }
+                Happy watching!
+                Team BookMyShow
+                """.formatted(user.name()));
     }
 
     @KafkaListener(topics = "booking.confirmed")
-    public void consumeBookingConfirmed(
-            @Payload Map<String, Object> payload){
+    public void consumeBookingConfirmed(String payload) {
+        Booking booking = objectMapper.readValue(payload, Booking.class);
+        emailService.sendEmail(booking.userEmail(), "Booking confirmed - " + booking.movieTitle(), """
+                Your booking is confirmed!
 
-        try{
-            String userId = String.valueOf(payload.get("userId"));
-            String bookingId =  String.valueOf(payload.get("bookingId"));
-            String movieTitle = (String) payload.get("movieTitle");
-            String theatreName = (String) payload.get("theatreName");
-            String seats = (String) payload.get("seats");
-            String amount = (String) payload.get("amount");
+                Booking ID: %s
+                Movie: %s
+                Theatre: %s
+                Show time: %s
+                Seats: %s
+                Amount: ₹%s
 
-            sendNotification(userId,
-                    "Booking Confirmed",
-                    String.format(
-                            "Your booking for %s at %s is confirmed. Seats: %s, Amount: %s,Booking Id: %s",
-                            movieTitle, theatreName, seats, amount, bookingId
-                    ));
-        }
-        catch (Exception e){
-            log.error("Error processing booking confirmation event: {}",
-                    e.getMessage());
-        }
+                Enjoy the movie!
+                Team BookMyShow
+                """.formatted(booking.bookingId(), booking.movieTitle(), booking.theatreName(),
+                        booking.showTime(), booking.seats(), booking.amount()));
     }
-
 
     @KafkaListener(topics = "booking.failed")
-    public void consumeBookingFailed(
-            @Payload Map<String, Object> payload){
+    public void consumeBookingFailed(String payload) {
+        Booking booking = objectMapper.readValue(payload, Booking.class);
+        emailService.sendEmail(booking.userEmail(), "Booking failed - " + booking.movieTitle(), """
+                Your booking could not be completed.
 
-        try{
-            String userId = String.valueOf(payload.get("userId"));
-            String bookingId =  String.valueOf(payload.get("bookingId"));
-            String movieTitle = (String) payload.get("movieTitle");
-            String reason = (String) payload.get("reason");
+                Booking ID: %s
+                Movie: %s
+                Reason: %s
 
-            sendNotification(userId,
-                    "Booking Failed",
-                    String.format(
-                            "Your booking for %s could not be completed. Reason: %s. Booking Id: %s",
-                            movieTitle, reason, bookingId
-                    ));
-        }
-        catch (Exception e){
-            log.error("Error processing booking failure event: {}",
-                    e.getMessage());
-        }
+                Team BookMyShow
+                """.formatted(booking.bookingId(), booking.movieTitle(), booking.reason()));
     }
-
-    private void sendNotification(String userId, String title, String messsage){
-
-        log.info("----------------------------------");
-        log.info("To User: {}", userId);
-        log.info("Title: {}", title);
-        log.info("Message: {}", messsage);
-        log.info("----------------------------------");
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }

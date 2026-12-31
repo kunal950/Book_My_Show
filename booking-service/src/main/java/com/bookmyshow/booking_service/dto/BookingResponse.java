@@ -26,6 +26,7 @@ public class BookingResponse {
     private String paymentOrderId;
     private String paymentMode;
     private String paymentGatewayKeyId;
+    private Long paymentRemainingMs;
     private String failureReason;
     private String createdAt;
 

@@ -19,7 +19,25 @@ public class SeatController {
 
     @GetMapping("/show/{showId}")
     public List<SeatResponse> getSeats(@PathVariable Long showId){
-        return seatService.getSeats(showId);
+        return seatService.getSeats(showId, null);
+    }
+
+    @GetMapping("/selection/{showId}")
+    public List<SeatResponse> selection(@PathVariable Long showId,
+                                        @RequestHeader("X-User-Id") Long userId) {
+        return seatService.getSeats(showId, userId);
+    }
+
+    @PutMapping("/selection/{showId}/{seatNumber}")
+    public void select(@PathVariable Long showId, @PathVariable String seatNumber,
+                       @RequestHeader("X-User-Id") Long userId) {
+        seatService.select(showId, seatNumber, userId);
+    }
+
+    @DeleteMapping("/selection/{showId}/{seatNumber}")
+    public void deselect(@PathVariable Long showId, @PathVariable String seatNumber,
+                         @RequestHeader("X-User-Id") Long userId) {
+        seatService.deselect(showId, seatNumber, userId);
     }
 
     @PostMapping("/internal/hold")

@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import jakarta.annotation.PostConstruct;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +25,19 @@ import java.math.BigDecimal;
 public class PaymentService {
 
     private final PaymentRepository paymentRepository;
+    private final Environment environment;
+
+    @Value("${payment.mode:RAZORPAY}")
+    private String mode;
+
+    @PostConstruct
+    void checkMode() {
+        if ("MOCK".equals(mode) && environment.matchesProfiles("local")) {
+            log.warn("Local mock checkout is enabled. No money will be charged.");
+        } else if (!"RAZORPAY".equals(mode)) {
+            throw new IllegalStateException("Use RAZORPAY or enable MOCK only with the local profile");
+        }
+    }
 
     @Value("${payment.key-id}")
     private String keyId;
@@ -34,10 +49,27 @@ public class PaymentService {
 
         var existing  = paymentRepository.findByBookingId(request.getBookingId());
         if(existing.isPresent()){
-            return new PaymentDtos.OrderResponse(existing.get().getOrderId(), "RAZORPAY", keyId);
+            return orderResponse(existing.get().getOrderId());
         }
 
-        String orderId;
+        String orderId = "MOCK".equals(mode)
+                ? "order_mock_" + request.getBookingId()
+                : createRazorpayOrder(request);
+        Payment payment = new Payment();
+        payment.setBookingId(request.getBookingId());
+        payment.setAmount(request.getAmount());
+        payment.setOrderId(orderId);
+        payment.setStatus(PaymentStatus.CREATED);
+        paymentRepository.save(payment);
+        return orderResponse(orderId);
+    }
+
+    private PaymentDtos.OrderResponse orderResponse(String orderId) {
+        boolean mock = orderId.startsWith("order_mock_");
+        return new PaymentDtos.OrderResponse(orderId, mock ? "MOCK" : "RAZORPAY", mock ? null : keyId);
+    }
+
+    private String createRazorpayOrder(PaymentDtos.CreateOrderRequest request) {
         try {
             RazorpayClient client = new RazorpayClient(keyId, keySecret);
             JSONObject options = new JSONObject();
@@ -45,44 +77,41 @@ public class PaymentService {
             options.put("currency", "INR");
             options.put("receipt", "booking_"+request.getBookingId());
             Order order = client.orders.create(options);
-            orderId = order.get("id");
+            return order.get("id");
         }
         catch (Exception e){
-            log.error("Razorpay orderf failed: {}", e.getMessage());
+            log.error("Razorpay order failed: {}", e.getMessage());
             throw new ApiException(HttpStatus.BAD_GATEWAY, "Could not create payment order");
         }
 
-        Payment payment = new Payment();
-        payment.setBookingId(request.getBookingId());
-        payment.setAmount(request.getAmount());
-        payment.setOrderId(orderId);
-        payment.setStatus(PaymentStatus.CREATED);
-
-        Payment savedPayment = paymentRepository.save(payment);
-
-        return new PaymentDtos.OrderResponse(orderId, "RAZORPAY", keyId);
     }
 
     public PaymentDtos.VerifyResponse verify(PaymentDtos.VerifyRequest request){
         Payment payment = paymentRepository.findByBookingId(request.getBookingId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Payment not found"));
 
+        boolean mockOrder = payment.getOrderId().startsWith("order_mock_");
+        if (mockOrder != "MOCK".equals(mode)) {
+            return new PaymentDtos.VerifyResponse(false);
+        }
         if(payment.getStatus() == PaymentStatus.SUCCESS){
             return new PaymentDtos.VerifyResponse(true);
         }
 
         boolean valid;
-        try{
-            // Signature = HMAC_SHA256
-            JSONObject jsonObject = new JSONObject();
-            jsonObject.put("razorpay_order_id", payment.getOrderId());
-            jsonObject.put("razorpay_payment_id", request.getPaymentId());
-            jsonObject.put("razorpay_signature", request.getSignature());
-
-            valid = Utils.verifyPaymentSignature(jsonObject, keySecret);
-        }
-        catch (Exception e){
-            valid = false;
+        if (mockOrder) {
+            valid = "mock".equals(request.getSignature()) && request.getPaymentId() != null
+                    && request.getPaymentId().startsWith("pay_mock_");
+        } else {
+            try {
+                JSONObject jsonObject = new JSONObject();
+                jsonObject.put("razorpay_order_id", payment.getOrderId());
+                jsonObject.put("razorpay_payment_id", request.getPaymentId());
+                jsonObject.put("razorpay_signature", request.getSignature());
+                valid = Utils.verifyPaymentSignature(jsonObject, keySecret);
+            } catch (Exception e) {
+                valid = false;
+            }
         }
 
         payment.setPaymentId(request.getPaymentId());
@@ -99,7 +128,7 @@ public class PaymentService {
 
         if (payment.getStatus() == PaymentStatus.REFUNDED) return;
 
-        if (payment.getPaymentId() != null){
+        if (payment.getPaymentId() != null && !payment.getOrderId().startsWith("order_mock_")){
 
             try {
                 RazorpayClient client = new RazorpayClient(keyId, keySecret);

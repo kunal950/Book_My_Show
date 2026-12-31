@@ -24,4 +24,6 @@ public class SeatRequest {
     @NotNull(message = "userId is required")
     private Long userId;
 
+    private String holdId;
+
 }

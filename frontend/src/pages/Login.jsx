@@ -14,8 +14,8 @@ export default function Login() {
     try {
       const url = isRegister ? '/api/v1/users/register' : '/api/v1/users/login';
       const { data } = await api.post(url, form);
-      localStorage.setItem('token', data.accessToken);
-      localStorage.setItem('user', JSON.stringify({ id: data.userId, name: data.name, email: data.email }));
+      sessionStorage.setItem('token', data.accessToken);
+      sessionStorage.setItem('user', JSON.stringify({ id: data.userId, name: data.name, email: data.email }));
       navigate('/');
     } catch (err) {
       setError(errorMsg(err));

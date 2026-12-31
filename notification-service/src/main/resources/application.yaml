@@ -1,29 +1,36 @@
 spring:
   application:
     name: notification-service
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp:
+        auth: true
+        starttls.enable: true
+        starttls.required: true
+        ssl.checkserveridentity: true
+        connectiontimeout: 5000
+        timeout: 5000
+        writetimeout: 5000
   kafka:
     bootstrap-servers: localhost:9092
     consumer:
       group-id: notification-service-group
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
-      properties:
-        spring:
-          json:
-            trusted:
-              packages: "com.bookmyshow.booking_service.event, com.bookmyshow.userservice.event"
-          use:
-            type:
-              headers: false
-          value:
-            default:
-              type: java.util.HashMap
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 server:
   port: 8086
 
 management:
+  # SMTP is optional. Health probes should not sign in to Gmail.
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:

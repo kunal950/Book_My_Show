@@ -18,9 +18,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
+import feign.FeignException;
 
 @Service
 @Slf4j
@@ -42,14 +45,20 @@ public class BookingService {
         ShowDto show = movieClient.getShow(request.getShowId());
 
         // Step 2: Hold seats
-        SeatRequest seatRequest = new SeatRequest(request.getShowId(), request.getSeatNumbers(), userId);
-        seatClient.hold(seatRequest);
+        String holdId = UUID.randomUUID().toString();
+        SeatRequest seatRequest = new SeatRequest(request.getShowId(), request.getSeatNumbers(), userId, holdId);
+        try {
+            seatClient.hold(seatRequest);
+        } catch (FeignException.Conflict ex) {
+            throw new ApiException(HttpStatus.CONFLICT, "A seat is no longer available. Choose another seat.");
+        }
 
         // Step 3: PENDING Booking
         BigDecimal amount = show.getPrice().multiply(BigDecimal.valueOf(request.getSeatNumbers().size()));
 
         Booking booking = new Booking();
         booking.setUserId(userId);
+        booking.setHoldId(holdId);
         booking.setUserEmail(email);
         booking.setShowId(show.getShowId());
         booking.setMovieTitle(show.getMovieTitle());
@@ -76,6 +85,7 @@ public class BookingService {
         }
 
         savedBooking.setPaymentOrderId(orderResponse.getOrderId());
+        savedBooking.setPaymentGatewayKeyId(orderResponse.getKeyId());
         bookingRepository.save(savedBooking);
 
         BookingResponse response = mapToBookingResponse(savedBooking);
@@ -111,7 +121,7 @@ public class BookingService {
 
         // Step 6: make the seats permanent
         try{
-            seatClient.confirm(new SeatRequest(booking.getShowId(), seatList(booking), userId));
+            seatClient.confirm(new SeatRequest(booking.getShowId(), seatList(booking), userId, booking.getHoldId()));
         }
         catch (Exception e){
             log.warn("Seat confirm failed for booking {} -> refunding", bookingId);
@@ -176,7 +186,7 @@ public class BookingService {
         bookingRepository.save(booking);
 
         try{
-            seatClient.release(new SeatRequest(booking.getShowId(), seatList(booking), booking.getUserId()));
+            seatClient.release(new SeatRequest(booking.getShowId(), seatList(booking), booking.getUserId(), booking.getHoldId()));
         }
         catch (Exception e){
             log.warn("Could not release seats for booking {}", booking.getId(), e);
@@ -215,6 +225,11 @@ public class BookingService {
         response.setFailureReason(booking.getFailureReason());
         response.setCreatedAt(booking.getCreatedAt() == null ? null : booking.getCreatedAt().toString());
         response.setPaymentOrderId(booking.getPaymentOrderId());
+        response.setPaymentGatewayKeyId(booking.getPaymentGatewayKeyId());
+        if (booking.getStatus() == BookingStatus.PENDING && booking.getCreatedAt() != null) {
+            LocalDateTime deadline = booking.getCreatedAt().plusMinutes(pendingTimeoutMinutes);
+            response.setPaymentRemainingMs(Math.max(0, Duration.between(LocalDateTime.now(), deadline).toMillis()));
+        }
 
         return response;
     }

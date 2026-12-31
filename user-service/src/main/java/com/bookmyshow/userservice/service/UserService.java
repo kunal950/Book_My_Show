@@ -49,16 +49,11 @@ public class UserService {
     }
 
     public AuthResponse login(LoginRequest request){
-        log.info("Login attempt for email: {}", request.getEmail());
-
         User user = userRepository.findByEmail(request.getEmail())
+                .filter(account -> passwordEncoder.matches(request.getPassword(), account.getPassword()))
                 .orElseThrow(() -> new ApiException(
-                        HttpStatus.UNAUTHORIZED, "User not found"
+                        HttpStatus.UNAUTHORIZED, "Invalid email or password. If you're new, create an account first."
                 ));
-
-        if(!passwordEncoder.matches(request.getPassword(), user.getPassword())){
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
-        }
 
         log.info("Login successful");
         return mapToResponse(user);

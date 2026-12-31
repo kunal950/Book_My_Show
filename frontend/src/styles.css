@@ -57,9 +57,32 @@ input { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
 .seat.held { background: var(--held); cursor: not-allowed; color: #222; }
 .seat.booked { background: var(--booked); cursor: not-allowed; }
 .seat.selected { background: var(--accent); }
+.mock-checkout { width: min(410px, 92vw); color: var(--text); padding: 24px; }
+.mock-checkout:not([open]) { display: none; }
+.mock-checkout::backdrop { background: rgb(0 0 0 / 65%); }
+.mock-checkout .actions { justify-content: space-between; margin-top: 22px; flex-wrap: wrap; }
+.legend { flex-wrap: wrap; }
+@media (max-width: 470px) {
+  .seat-row { gap: 3px; }
+  .seat-row .seat { width: calc((100vw - 108px) / 10); padding: 0; }
+}
 .legend { display: flex; justify-content: center; gap: 18px; margin: 22px 0; font-size: 13px; color: var(--muted); }
 .legend .seat { width: 14px; height: 14px; vertical-align: middle; margin-right: 4px; cursor: default; }
-.checkout { position: sticky; bottom: 0; display: flex; justify-content: space-between; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+.checkout { position: sticky; bottom: 0; display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+.checkout-seats { flex: 1; min-width: 105px; }
+.hold-clock { display: flex; align-items: center; gap: 7px; color: #cdd2df; font-size: 14px; }
+.hold-clock strong { color: var(--text); font-size: 20px; font-variant-numeric: tabular-nums; }
+.hold-clock.urgent, .hold-clock.urgent strong { color: #ff808e; }
+.pending-payment { display: grid; justify-items: end; gap: 8px; }
+.pending-payment .hold-clock strong { font-size: 18px; }
+@media (max-width: 620px) {
+  .booking-row { flex-wrap: wrap; }
+  .pending-payment { width: 100%; justify-items: start; }
+  .pending-payment .actions { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  .hold-clock { order: -1; flex-basis: 100%; justify-content: center; }
+}
 
 /* AI chat */
 .chat-box { height: 55vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }

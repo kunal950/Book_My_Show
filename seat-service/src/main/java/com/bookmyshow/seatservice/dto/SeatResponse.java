@@ -12,4 +12,6 @@ public class SeatResponse {
 
     private String seatNumber;
     private SeatStatus status;
+    private boolean selectedByMe;
+    private long holdRemainingMs;
 }

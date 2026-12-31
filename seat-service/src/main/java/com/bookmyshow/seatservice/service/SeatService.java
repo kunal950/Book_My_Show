@@ -30,7 +30,7 @@ public class SeatService {
     private final SeatLockService seatLockService;
     private final ApplicationEventPublisher eventPublisher;
 
-    public List<SeatResponse> getSeats(Long showId) {
+    public List<SeatResponse> getSeats(Long showId, Long userId) {
         List<Seat> seats = seatRepository.findByShowIdOrderByIdAsc(showId);
 
         if (seats.isEmpty()) {
@@ -38,21 +38,48 @@ public class SeatService {
         }
 
         List<String> keys = seats.stream().map(s -> seatLockService.key(showId, s.getSeatNumber())).toList();
-        List<String> owners = seatLockService.owners(keys);
-
+        List<Long> holdTimes = seatLockService.holdTimes(keys, userId);
 
         List<SeatResponse> result = new ArrayList<>();
 
         for(int i=0; i<seats.size() ; i++){
             Seat seat = seats.get(i);
+            long remaining = holdTimes.get(i);
             SeatStatus status = seat.getStatus() == SeatStatus.BOOKED ? SeatStatus.BOOKED
-                    : (owners != null && owners.get(i) != null ? SeatStatus.HELD : SeatStatus.AVAILABLE);
-
-            result.add(new SeatResponse(seat.getSeatNumber(), status));
+                    : (remaining == 0 ? SeatStatus.AVAILABLE : SeatStatus.HELD);
+            boolean mine = status == SeatStatus.HELD && remaining > 0;
+            result.add(new SeatResponse(seat.getSeatNumber(), status, mine, mine ? remaining : 0));
         }
 
         return result;
 
+    }
+
+    public void select(Long showId, String number, Long userId) {
+        List<Seat> seats = seatRepository.findByShowIdOrderByIdAsc(showId);
+        List<String> keys = seats.stream().map(s -> seatLockService.key(showId, s.getSeatNumber())).toList();
+        int index = keys.indexOf(seatLockService.key(showId, number));
+        if (index < 0) throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid seat number");
+        if (seats.get(index).getStatus() == SeatStatus.BOOKED) {
+            throw new ApiException(HttpStatus.CONFLICT, "Seat " + number + " is already booked");
+        }
+
+        long result = seatLockService.select(keys, index, userId);
+        if (result < 0) throw new ApiException(HttpStatus.BAD_REQUEST, "Select at most 10 seats");
+        if (result == 0) throw new ApiException(HttpStatus.CONFLICT, "Seat " + number + " is already held");
+        eventPublisher.publishEvent(new SeatChangedEvent(showId, number, "HELD"));
+    }
+
+    public void deselect(Long showId, String number, Long userId) {
+        if (seatLockService.release(showId, number, seatLockService.selectionOwner(userId))) {
+            eventPublisher.publishEvent(new SeatChangedEvent(showId, number, "AVAILABLE"));
+        }
+    }
+
+    private String bookingOwner(SeatRequest request) {
+        // Pending bookings created before this change used the numeric user ID.
+        return request.getHoldId() == null ? request.getUserId().toString()
+                : "booking:" + request.getUserId() + ":" + request.getHoldId();
     }
 
     public void holdSeats(SeatRequest request){
@@ -68,21 +95,14 @@ public class SeatService {
                     throw new ApiException(HttpStatus.CONFLICT, "Seat "+s.getSeatNumber()+" is already booked");
                 });
 
-        List<String> locked = new ArrayList<>();
-
-        for(String seatNumber : request.getSeatNumbers()){
-            if(seatLockService.tryLock(request.getShowId(), seatNumber, request.getUserId())){
-                locked.add(seatNumber);
-            }
-            else {
-                locked.forEach(s ->seatLockService.release(request.getShowId(), s, request.getUserId()));
-                throw new ApiException(HttpStatus.CONFLICT, "Seat "+seatNumber+" is being booked by someone else");
-            }
+        long conflict = seatLockService.checkout(request.getShowId(), request.getSeatNumbers(),
+                request.getUserId(), bookingOwner(request));
+        if (conflict != 0) {
+            String number = request.getSeatNumbers().get((int) conflict - 1);
+            throw new ApiException(HttpStatus.CONFLICT, "Seat " + number + " is already held");
         }
-
-        log.info("User {} holds seats {} for show {}", request.getUserId(), locked, request.getShowId());
-        locked.forEach(s -> eventPublisher.publishEvent(new SeatChangedEvent(request.getShowId(), s, "HELD")));
-
+        request.getSeatNumbers().forEach(number ->
+                eventPublisher.publishEvent(new SeatChangedEvent(request.getShowId(), number, "HELD")));
     }
 
     @Transactional
@@ -90,7 +110,7 @@ public class SeatService {
         validateSeatNumbers(request);
 
         for (String seatNumber : request.getSeatNumbers()){
-            if(!seatLockService.isOwner(request.getShowId(), seatNumber, request.getUserId())){
+            if(!seatLockService.isOwner(request.getShowId(), seatNumber, bookingOwner(request))){
                 throw new ApiException(HttpStatus.CONFLICT, "Hold expired for seat "+seatNumber);
             }
         }
@@ -122,7 +142,7 @@ public class SeatService {
             public void afterCommit() {
                 request.getSeatNumbers().forEach(seatNumber -> {
                     try{
-                        seatLockService.release(request.getUserId(), seatNumber, request.getUserId());
+                        seatLockService.release(request.getShowId(), seatNumber, bookingOwner(request));
                     }
                     catch (Exception e){
                         log.error("Could not release Redis lock after booking commit");
@@ -148,7 +168,7 @@ public class SeatService {
                 continue;
             }
 
-            boolean released = seatLockService.release(request.getShowId(), seat.getSeatNumber(), request.getUserId());
+            boolean released = seatLockService.release(request.getShowId(), seat.getSeatNumber(), bookingOwner(request));
             if(released){
                 eventPublisher.publishEvent(new SeatChangedEvent(
                         request.getShowId(), seat.getSeatNumber(), "AVAILABLE"
@@ -161,30 +181,12 @@ public class SeatService {
 
     private void validateSeatNumbers(SeatRequest request){
         Set<String> uniqueSeatNumbers = new HashSet<>(request.getSeatNumbers());
+        if (uniqueSeatNumbers.stream().anyMatch(n -> n == null || !n.matches("[A-Z][1-9][0-9]*"))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid seat number");
+        }
         if(uniqueSeatNumbers.size() != request.getSeatNumbers().size()){
             throw new ApiException(HttpStatus.BAD_REQUEST, "Duplicate seat numbers are not allowed");
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 }

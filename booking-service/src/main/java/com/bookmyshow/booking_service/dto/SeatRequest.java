@@ -14,5 +14,6 @@ public class SeatRequest {
     private Long showId;
     private List<String> seatNumbers;
     private Long userId;
+    private String holdId;
 
 }

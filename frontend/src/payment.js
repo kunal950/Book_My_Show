@@ -1,26 +1,33 @@
 import api from './api';
 
-/**
- * Pays for a PENDING booking, then confirms it with the backend.
- *  MOCK mode     -> no popup, confirms immediately with a fake payment id
- *  RAZORPAY mode -> opens Razorpay checkout (test mode)
- */
-export async function payForBooking(booking) {
-  const mode = booking.paymentMode
-    || (booking.paymentOrderId?.startsWith('order_mock') ? 'MOCK' : 'RAZORPAY');
+async function loadCheckout() {
+  if (window.Razorpay) return;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Could not load Razorpay checkout.'));
+    document.head.appendChild(script);
+  });
+}
 
+export const isMockOrder = (booking) => booking.paymentMode === 'MOCK'
+  || booking.paymentOrderId?.startsWith('order_mock_');
+
+export async function payForBooking(booking) {
   const confirm = async (paymentId, signature) => {
     const res = await api.post(`/api/v1/bookings/${booking.bookingId}/confirm`, { paymentId, signature });
     return res.data;
   };
 
-  if (mode === 'MOCK') {
+  if (isMockOrder(booking)) {
     return confirm('pay_mock_' + Date.now(), 'mock');
   }
 
+  await loadCheckout();
   return new Promise((resolve, reject) => {
     const rzp = new window.Razorpay({
-      key: booking.razorpayKeyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
+      key: booking.paymentGatewayKeyId || booking.razorpayKeyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
       amount: Math.round(Number(booking.amount) * 100),
       currency: 'INR',
       name: 'BookMyShow',

@@ -1,29 +1,59 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api, { errorMsg, getUser } from '../api';
-import { payForBooking } from '../payment';
+import { useCheckout } from '../useCheckout';
 import { formatTime } from './Shows';
+import HoldClock, { useCountdown } from '../HoldClock';
 
 export default function SeatMap() {
   const { showId } = useParams();
   const navigate = useNavigate();
   const [show, setShow] = useState(null);
   const [seats, setSeats] = useState([]);
-  const [selected, setSelected] = useState([]);
+  const held = seats.filter(s => s.selectedByMe);
+  const selected = held.map(s => s.seatNumber);
+  const earliest = held.reduce((first, seat) =>
+    !first || seat.expiresAt < first.expiresAt ? seat : first, null);
+  const deadline = earliest?.expiresAt;
+  const { checkout, paymentDialog } = useCheckout();
+  const revision = useRef(0);
+  const [updating, setUpdating] = useState(false);
+  const signedIn = Boolean(getUser());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const loadSeats = useCallback(() => {
-    api.get(`/api/v1/seats/show/${showId}`).then((r) => setSeats(r.data)).catch((e) => setError(errorMsg(e)));
-  }, [showId]);
+  const loadSeats = useCallback(async () => {
+    const id = ++revision.current;
+    const path = signedIn ? 'selection' : 'show';
+    try {
+      const started = Date.now();
+      const { data } = await api.get(`/api/v1/seats/${path}/${showId}`);
+      // Estimate the server's snapshot time without relying on synchronized clocks.
+      const snapshot = Math.round((started + Date.now()) / 2);
+      if (id === revision.current) setSeats(data.map(seat => seat.selectedByMe
+        ? { ...seat, expiresAt: snapshot + seat.holdRemainingMs }
+        : seat));
+    } catch (e) {
+      if (id === revision.current) setError(errorMsg(e));
+    }
+  }, [showId, signedIn]);
+
+  const seconds = useCountdown(deadline, loadSeats);
 
   useEffect(() => {
     api.get(`/api/v1/movies/show/${showId}`).then((r) => setShow(r.data)).catch((e) => setError(errorMsg(e)));
     loadSeats();
-    // Simple polling every 5s so you SEE other users' holds appear/expire.
-    // (Upgrade idea: push updates over WebSocket like the Stock Trading project.)
-    const timer = setInterval(loadSeats, 5000);
-    return () => clearInterval(timer);
+    // Redis expiry has no websocket event. Polling also covers a disconnected socket.
+    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/seats/${showId}`);
+    socket.onmessage = loadSeats;
+    const timer = setInterval(loadSeats, 3000);
+    window.addEventListener('focus', loadSeats);
+    return () => {
+      revision.current++;
+      clearInterval(timer);
+      window.removeEventListener('focus', loadSeats);
+      socket.close();
+    };
   }, [showId, loadSeats]);
 
   // Group "A1..A10", "B1..B10" into rows
@@ -33,24 +63,35 @@ export default function SeatMap() {
     return acc;
   }, {});
 
-  const toggle = (seat) => {
-    if (seat.status !== 'AVAILABLE') return;
-    setSelected((cur) => cur.includes(seat.seatNumber)
-      ? cur.filter((n) => n !== seat.seatNumber)
-      : cur.length >= 10 ? cur : [...cur, seat.seatNumber]);
+  const toggle = async (seat) => {
+    if (!signedIn) return navigate('/login');
+    if (!seat.selectedByMe && selected.length >= 10) return setError('Select at most 10 seats.');
+    setUpdating(true);
+    setError('');
+    try {
+      const url = `/api/v1/seats/selection/${showId}/${seat.seatNumber}`;
+      if (seat.selectedByMe) await api.delete(url);
+      else await api.put(url);
+    } catch (e) {
+      setError(errorMsg(e));
+    } finally {
+      await loadSeats();
+      setUpdating(false);
+    }
   };
 
   const book = async () => {
     if (!getUser()) return navigate('/login');
+    if (!deadline || deadline <= Date.now()) return loadSeats();
     setBusy(true);
     setError('');
     try {
       const { data: booking } = await api.post('/api/v1/bookings', { showId: Number(showId), seatNumbers: selected });
-      const result = await payForBooking(booking);
+      loadSeats();
+      const result = await checkout(booking);
       navigate('/bookings', { state: { message: `Booking #${result.bookingId}: ${result.status}` } });
     } catch (e) {
       setError(errorMsg(e));
-      setSelected([]);
       loadSeats();
     } finally {
       setBusy(false);
@@ -75,9 +116,11 @@ export default function SeatMap() {
             {list.map((s) => (
               <button
                 key={s.seatNumber}
-                className={`seat ${s.status.toLowerCase()} ${selected.includes(s.seatNumber) ? 'selected' : ''}`}
+                className={`seat ${s.selectedByMe ? 'selected' : s.status.toLowerCase()}`}
+                disabled={busy || updating || (!s.selectedByMe && s.status !== 'AVAILABLE')}
+                aria-pressed={s.selectedByMe}
                 onClick={() => toggle(s)}
-                title={`${s.seatNumber} - ${s.status}`}
+                title={`${s.seatNumber} - ${s.selectedByMe ? "Held for you" : s.status}`}
               >
                 {s.seatNumber.slice(1)}
               </button>
@@ -87,15 +130,18 @@ export default function SeatMap() {
       </div>
       <div className="legend">
         <span><i className="seat available" /> Available</span>
-        <span><i className="seat selected" /> Selected</span>
-        <span><i className="seat held" /> Held (5 min)</span>
+        <span><i className="seat selected" /> Held for you</span>
+        <span><i className="seat held" /> Held</span>
         <span><i className="seat booked" /> Booked</span>
       </div>
+      <p className="muted center">{signedIn ? 'Seats are held for 5 minutes. Click a pink seat to release it.' : 'Sign in to hold seats.'}</p>
+      {paymentDialog}
       {error && <p className="error center">{error}</p>}
       {selected.length > 0 && (
         <div className="checkout">
-          <span>{selected.join(', ')} · <strong>₹{total}</strong></span>
-          <button className="btn" disabled={busy} onClick={book}>{busy ? 'Processing...' : 'Book & Pay'}</button>
+          <span className="checkout-seats">{selected.join(', ')} · <strong>₹{total}</strong></span>
+          <HoldClock seconds={seconds} label={held.length > 1 ? `${earliest.seatNumber} expires in` : 'Hold expires in'} />
+          <button className="btn" disabled={busy || updating || !seconds} onClick={book}>{busy ? 'Processing...' : 'Book & Pay'}</button>
         </div>
       )}
     </>
